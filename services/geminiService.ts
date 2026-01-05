@@ -44,26 +44,33 @@ const ANALYSIS_SCHEMA = {
   required: ["riskLevel", "score", "summary", "threats", "metrics", "recommendations"]
 };
 
-/**
- * Robustly parses JSON from model output, handling potential markdown blocks.
- */
 const parseModelJson = (text: string) => {
+  if (!text) throw new Error("Empty response from security model.");
   try {
-    // Attempt direct parse
-    return JSON.parse(text);
+    const cleaned = text.replace(/```json\n?/, '').replace(/\n?```/, '').trim();
+    return JSON.parse(cleaned);
   } catch (e) {
-    // Attempt to extract from markdown code blocks
-    const match = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
-    if (match && match[1]) {
-      return JSON.parse(match[1].trim());
+    const match = text.match(/\{[\s\S]*\}/);
+    if (match) {
+      try {
+        return JSON.parse(match[0]);
+      } catch (innerError) {
+        throw new Error("Could not parse security report format.");
+      }
     }
-    throw new Error("Could not parse security report from AI response.");
+    throw new Error("Invalid report format received from AI.");
   }
 };
 
 export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
-  // Instantiate inside the function to ensure fresh context/key usage
-  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
+  // Use VITE_ prefix for Vercel compatibility
+  const apiKey = (import.meta as any).env?.VITE_API_KEY || process.env.API_KEY;
+  
+  if (!apiKey) {
+    throw new Error("API Key is missing. Please ensure VITE_API_KEY is set in your environment.");
+  }
+
+  const ai = new GoogleGenAI({ apiKey });
   
   const prompt = `Perform a deep security audit on the following URL: ${url}. 
   Examine:
@@ -77,7 +84,7 @@ export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview", // Upgraded to Pro for complex security reasoning
+      model: "gemini-3-pro-preview",
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
@@ -86,11 +93,13 @@ export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
       },
     });
 
-    const text = response.text || "";
+    const text = response.text;
+    if (!text) throw new Error("No analysis content returned.");
+
     const data = parseModelJson(text);
     
     const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks?.map((chunk: any) => ({
-      title: chunk.web?.title || "Threat Database Source",
+      title: chunk.web?.title || "Security Database Source",
       uri: chunk.web?.uri || "#"
     })) || [];
 
@@ -102,6 +111,6 @@ export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
     };
   } catch (error) {
     console.error("Security Analysis Error:", error);
-    throw new Error("Analysis failed. This might be due to a network error or API limits. Please try again.");
+    throw new Error(error instanceof Error ? error.message : "Security analysis failed. Please try again later.");
   }
 };
