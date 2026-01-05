@@ -1,0 +1,5 @@
+{
+  "name": "SafeLink",
+  "description": "An AI-powered link safety scanner that analyzes URLs for phishing, malware, and security vulnerabilities using advanced pattern recognition and real-time threat intelligence.",
+  "requestFramePermissions": []
+}
