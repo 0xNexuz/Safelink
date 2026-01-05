@@ -2,8 +2,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { AnalysisResult, RiskLevel } from "../types";
 
-const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-
 const ANALYSIS_SCHEMA = {
   type: Type.OBJECT,
   properties: {
@@ -46,21 +44,40 @@ const ANALYSIS_SCHEMA = {
   required: ["riskLevel", "score", "summary", "threats", "metrics", "recommendations"]
 };
 
+/**
+ * Robustly parses JSON from model output, handling potential markdown blocks.
+ */
+const parseModelJson = (text: string) => {
+  try {
+    // Attempt direct parse
+    return JSON.parse(text);
+  } catch (e) {
+    // Attempt to extract from markdown code blocks
+    const match = text.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+    if (match && match[1]) {
+      return JSON.parse(match[1].trim());
+    }
+    throw new Error("Could not parse security report from AI response.");
+  }
+};
+
 export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
-  const prompt = `Perform a comprehensive security analysis on the following URL: ${url}. 
-  Investigate:
-  1. Domain reputation and history.
-  2. Potential for phishing (lookalike domains).
-  3. TLD (Top Level Domain) risk level.
-  4. Known malware distribution history.
-  5. Tracking scripts and aggressive data harvesting.
-  6. URL structure suspiciousness (excessive subdomains, obfuscation).
+  // Instantiate inside the function to ensure fresh context/key usage
+  const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
   
-  Use Google Search to find any public blacklists, security reports, or community warnings about this specific link or its parent domain.`;
+  const prompt = `Perform a deep security audit on the following URL: ${url}. 
+  Examine:
+  1. Domain age, registrar reputation, and TLD trustworthiness.
+  2. Potential for credential theft or phishing via lookalike strings.
+  3. Historical malware distribution patterns associated with this host.
+  4. Privacy risks: excessive tracking, fingerprinting, or forced redirects.
+  
+  Use Google Search to find current security blacklists or user reports about this specific site. 
+  Be objective and thorough. If a link is clearly a legitimate big-name service (like google.com), mark it SAFE.`;
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3-flash-preview",
+      model: "gemini-3-pro-preview", // Upgraded to Pro for complex security reasoning
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
@@ -69,9 +86,11 @@ export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
       },
     });
 
-    const data = JSON.parse(response.text);
+    const text = response.text || "";
+    const data = parseModelJson(text);
+    
     const sources = response.candidates?.[0]?.groundingMetadata?.groundingChunks?.map((chunk: any) => ({
-      title: chunk.web?.title || "Security Source",
+      title: chunk.web?.title || "Threat Database Source",
       uri: chunk.web?.uri || "#"
     })) || [];
 
@@ -82,7 +101,7 @@ export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
       groundingSources: sources
     };
   } catch (error) {
-    console.error("Analysis Error:", error);
-    throw new Error("Failed to analyze URL. Please check your connection and try again.");
+    console.error("Security Analysis Error:", error);
+    throw new Error("Analysis failed. This might be due to a network error or API limits. Please try again.");
   }
 };
