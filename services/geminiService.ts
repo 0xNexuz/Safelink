@@ -63,28 +63,26 @@ const parseModelJson = (text: string) => {
 };
 
 export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
-  // Use VITE_ prefix for Vercel compatibility
-  const apiKey = (import.meta as any).env?.VITE_API_KEY || process.env.API_KEY;
+  const apiKey = (import.meta as any).env?.VITE_API_KEY || (process.env as any).API_KEY;
   
   if (!apiKey) {
-    throw new Error("API Key is missing. Please ensure VITE_API_KEY is set in your environment.");
+    throw new Error("API Key is missing. Please ensure VITE_API_KEY is set in Vercel.");
   }
 
   const ai = new GoogleGenAI({ apiKey });
   
   const prompt = `Perform a deep security audit on the following URL: ${url}. 
-  Examine:
-  1. Domain age, registrar reputation, and TLD trustworthiness.
-  2. Potential for credential theft or phishing via lookalike strings.
-  3. Historical malware distribution patterns associated with this host.
-  4. Privacy risks: excessive tracking, fingerprinting, or forced redirects.
+  Check:
+  1. Domain trustworthiness and TLD reputation.
+  2. Potential phishing or lookalike strings.
+  3. Malware patterns or suspicious redirect chains.
+  4. Privacy risks.
   
-  Use Google Search to find current security blacklists or user reports about this specific site. 
-  Be objective and thorough. If a link is clearly a legitimate big-name service (like google.com), mark it SAFE.`;
+  Use Google Search to see if this link appears in any current security blacklists or user reports.`;
 
   try {
     const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview",
+      model: "gemini-3-flash-preview", // Switched to Flash for better rate limits
       contents: prompt,
       config: {
         tools: [{ googleSearch: {} }],
@@ -109,8 +107,14 @@ export const analyzeUrl = async (url: string): Promise<AnalysisResult> => {
       timestamp: new Date().toISOString(),
       groundingSources: sources
     };
-  } catch (error) {
+  } catch (error: any) {
     console.error("Security Analysis Error:", error);
-    throw new Error(error instanceof Error ? error.message : "Security analysis failed. Please try again later.");
+    
+    // Check for rate limit errors (Code 429)
+    if (error?.status === 429 || error?.message?.includes('429') || error?.message?.includes('RESOURCE_EXHAUSTED')) {
+      throw new Error("API Rate limit reached. Please wait a moment before trying again.");
+    }
+    
+    throw new Error(error instanceof Error ? error.message : "Security analysis failed.");
   }
 };
